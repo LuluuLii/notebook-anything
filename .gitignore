@@ -1,0 +1,17 @@
+# ===== data/ 完全不进 git =====
+# 会话历史体积大、隐私敏感、git 不适合管理，用 iCloud 同步整个 data/ 目录跨设备
+# 见 docs/deployment.md 部署与同步策略
+data/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
