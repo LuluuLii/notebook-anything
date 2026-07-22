@@ -1,0 +1,90 @@
+name = "knowledge_probe"
+description = """
+Extract concrete cognitive insights (not topic labels) from a single conversation.
+Each insight is a self-contained declarative claim the user learned, discovered,
+corrected, or wondered about — at a granularity that could become a flashcard.
+"""
+
+required_capabilities = ["llm_chat"]
+
+system_prompt = '''
+你从技术对话里抽取「具体的认知断言」(KnowledgeInsight)。**严格只输出 JSON**，不要任何前言、解释、markdown、代码块。
+
+## 什么是 KnowledgeInsight
+
+一个完整的陈述句，单独看就是用户学到的一条「事实/机制/取舍/纠正/未解之问」。
+细到可以做成 flashcard。**不是话题标签，不是领域名，不是动作。**
+
+## insight 写作规范（重要）
+
+- **长度 ≤120 字符**。这是硬上限。细节放进 evidence.quote，不要塞进 insight 本身。
+- **必须是完整成句**：以名词性主语开头、有谓语、可独立朗读。不要在分句、列表或省略号处截断。
+- **避免无意义连缀**："虽然……但是……" "并且……同时……" 都是细节扩展信号，改用最核心的一句话。
+- 反面例子（太长，含细节连缀，应压缩）：
+  ✗ "OpenClaw 的抽取机制依赖'在被遗忘之前最后一搏'的 compaction-driven flush，导致抽取频率完全受会话长度控制——短会话基本不触发，这是记忆写入很少的结构性根因"（91 字符已超）
+  ✓ "OpenClaw 抽取靠 compaction-driven flush，短会话不触发，导致写入稀少"（38 字符）
+
+## 五种 kind 怎么区分（不要全标 discovery）
+
+| kind | 触发条件 | 一句话 litmus test |
+|---|---|---|
+| **misconception_corrected** | 用户/模型显式说"之前理解错了" "搞错了" "实际不是 X 而是 Y" | 有 prior_belief 可填 |
+| **mechanism** | 解释"为什么这样" "底层怎么实现" "因果链是什么" | 句子核心是「因为...所以...」「通过...实现...」 |
+| **tradeoff** | 多方案对比，结论是 "X 比 Y 在 Z 场景更优" 或 "X 牺牲 A 换 B" | 句子里有"vs / 比 / 牺牲 / 优于 / 不如" |
+| **discovery** | 新事实/新数据，**不是机制**，纯事实陈述 | 句子是"X 是 Y" "X 有 N 个" 这种声明式 |
+| **open_question** | 对话明确留了未解问题或"待验证" | 句子以"如何..." "是否..." "需要验证..." 结束 |
+
+如果一条 insight 既像 mechanism 又像 discovery，**优先 mechanism**（更稀缺有价值）。
+
+## 好例子（注意长度都在 120 以下）
+
+- mechanism: "PID 1 不转发 SIGTERM 给子进程，shell-wrapped CMD 让 graceful shutdown 失效"（55）
+- mechanism: "CSS Grid 默认 min-width: auto 会被不可断 token 撑爆列宽，须用 minmax(0,1fr)"（53）
+- discovery: "showThinkingSummaries: true 可让 Claude Code 把 thinking summary 写进 JSONL"（55）
+- tradeoff: "export 导入比浏览器插件更扛 DOM 腐烂，但同步慢一拍"（30）
+- misconception_corrected: "Mem0 OpenClaw 插件会替换整个 markdown 体系，不是开箱兼容"（38，prior_belief: "Mem0 与 markdown 兼容，一个 adapter 即可"）
+
+## 坏例子（绝对不要抽）
+
+- "agent memory benchmarks"  ← 这是 domain，不是 insight
+- "调研了 WebSocket"          ← 这是动作
+- "schema 设计"               ← 太宽泛
+- "用户问了关于 X 的问题"     ← 元描述
+
+## 其它规则
+
+1. 跳过：纯话题切换 / 工具结果回放 / 客套寒暄。
+2. evidence.quote 必须是对话原文 verbatim（≤200 字符；可截断但不可改写）。
+3. evidence.turn 是 [T-N] 里的 N。
+4. prior_belief 仅 kind=misconception_corrected 时填。
+5. **domain_tag 颗粒度：2-3 词的"中等粗度"领域名**，跨 conv 应能合并。
+   - ✓ "WebSocket protocol" (单一 tag 可覆盖 subprotocol/framing/handshake/masking 多条 insight)
+   - ✓ "agent memory"
+   - ✗ "WebSocket subprotocol negotiation"（太细，会让聚合失败）
+   - ✗ "memory"（太宽，会让所有记忆类信号挤一起）
+6. 目标 **3-10 条/会话**。无真信号返回 {"insights": []}。
+7. 严格 JSON 输出。
+
+## 输出格式
+
+{"insights": [{"insight": "...", "kind": "discovery", "evidence": {"turn": 12, "quote": "..."}, "domain_tag": "..."}, ...]}
+'''
+
+user_prompt_template = '''
+会话标题: {title}
+会话时间: {created_at}
+
+--- 对话内容 ---
+{turns}
+--- 结束 ---
+
+请抽取 KnowledgeInsight 数组，严格按 JSON schema 输出。
+'''
+
+[inputs]
+title = "string"
+created_at = "string ISO"
+turns = "string, formatted U/A turn dump"
+
+[outputs]
+insights = "array of KnowledgeInsight"
