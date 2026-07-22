@@ -1,5 +1,4 @@
 # ===== data/ 完全不进 git =====
-# 会话历史体积大、隐私敏感、git 不适合管理，用 iCloud 同步整个 data/ 目录跨设备
 # 见 docs/deployment.md 部署与同步策略
 data/
 
@@ -15,3 +14,28 @@ venv/
 .LSOverride
 Icon?
 ._*
+
+# todo
+docs/TODO.md
+
+# ===== experiment/ 部分内容 =====
+# 只 commit setup / runbook / report；user 的实验产出（含个人数据派生）不上
+# 注意：gitignore 不支持行尾 comment，规则必须独占一行
+
+# symlink 到用户的 Obsidian vault
+experiment/*/raw
+# v1 生成的 wiki article（个人知识派生）
+experiment/*/wiki
+# skill 安装产物
+experiment/*/.agents
+# 用户 vault 文件列表（含私人文件名）
+experiment/vault-inventory.md
+# 各 round 的 agentmemory KV 归档（个人数据派生）
+experiment/round-*
+# 各人跑出来的对比报告
+experiment/comparison-report.md
+
+# node
+node_modules/
+package-lock.json
+yarn.lock
