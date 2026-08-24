@@ -1,76 +1,104 @@
-# notebook-anything
+# notebook-anything · 人机共学工作台
 
-> 个人 AI 对话历史聚合系统 · NotebookLM 风格 · 跨 agent · markdown-native memory
+> 把 AI 对话历史沉淀为**双向共学材料**的工作台。
 >
-> **The problem**: 我们在 Claude Code / Claude web / ChatGPT / OpenClaw 等等 agent 上聊得越多，历史就越散。碎片、跑题、跨家不互通、复盘时找不到重点。这些对话里其实沉着大量的个人认知、决策依据、学过的东西 —— 但没有形态成为可回看、可分享、可演进的"知识资产"。
->
-> **The approach**: 把跨 agent 的对话记录当成一等公民数据资产。用 trigger 驱动按需合成视图（不是持久 wiki），配合 workbook 作为草稿桥梁，最终由用户主导产出 blog / skill 等作品。
+> - **agent** 把执行经验和推理结果沉淀成可查记忆
+> - **人** 从叙事视角看清自己的注意力和认知漂移，然后回头改写/确认那些结论
+> - 确认过的规则再回喂给 agent → 形成"人机对齐的复用回路"
 
-**⚠️ 状态**：Design + experiments 阶段。文档完整；核心代码骨架跑通；抽取策略调优中。
+**⚠️ 状态**：设计定型（v20260810），核心代码骨架跑通，抽取策略实施中。
 
 ---
 
-## 为什么不用现成的方案
+## 我们要解决的问题
 
-| 系统 | 解决的问题 | 我们的差异 |
+跨 agent（Claude Code / Claude web / OpenClaw / ChatGPT / ...）的对话历史又长又散：
+
+1. **回看找不到重点** —— 上百轮消息混着 tool call、跑题、自我纠正
+2. **跨家不互通** —— 同一话题在多个 agent 上聊过，知识碎片化
+3. **学过的留不下** —— 聊完了 = 散了，没形成可复盘的资产
+4. **agent 学不到** —— agent 完成任务的执行痕迹一次性消失，同类问题反复重犯
+5. **零散信息读不下去** —— 单独的 fact / entity graph 缺叙事，抓不住注意力
+
+---
+
+## 为什么不用现成方案
+
+| 系统 | 解决什么 | 我们的不同 |
 |---|---|---|
-| [NotebookLM](https://notebooklm.google.com/) | 单一 source RAG + 总结 | 跨 agent 历史聚合，不依赖单一厂商 |
-| [Mem0](https://mem0.ai/) / [Letta](https://www.letta.com/) / [Zep](https://www.getzep.com/) | agent 端 long-term memory 服务 | 用户端的**沉淀与创作**工具，memory 是底层不是产品 |
-| [Karpathy LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) | LLM 自维护本地 markdown wiki | Raw 是**对话流**（噪声、立场漂移）而非 curated documents |
-| [Google OKF](https://cloud.google.com/blog/products/data-analytics/how-the-open-knowledge-format-can-improve-data-sharing) | 跨厂商 markdown 知识互操作标准 | 我们主动对齐 OKF v0.1，字段是 OKF 超集 |
-| [Obsidian](https://obsidian.md/) / [Logseq](https://logseq.com/) | 手写 markdown 笔记 | **自动抽取**用户已有对话，给手写笔记加素材源 |
+| [NotebookLM](https://notebooklm.google.com/) | 单一 source RAG | 跨 agent 聚合，不依赖单一厂商 |
+| [Mem0](https://mem0.ai/) / [Zep](https://www.getzep.com/) / [agentmemory](https://github.com/rohitg00/agentmemory) | agent-side long-term memory | **面向用户复盘 + 双学习路径**，memory 是底层 |
+| [Karpathy LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) | LLM 编译 static wiki | **叙事驱动 + 复核回路**（不是静态 wiki） |
+| [Google OKF](https://cloud.google.com/blog/products/data-analytics/how-the-open-knowledge-format-can-improve-data-sharing) | 跨厂商 markdown 知识互操作 | 对齐 OKF，叠加 narrative + review + skill 层 |
+| [Claude Reflection](https://www.anthropic.com/) | 时间窗 narrative（月报） | 借鉴 hero 样式，**加复核 + 规则回写**闭环 |
+| [Obsidian](https://obsidian.md/) | 手写 markdown 笔记 | **自动抽取 + 挑逗**，narrative 上批注自然进入 blog |
 
-**唯一差异化的点**：把"用户和 agent 对话产生的内容"当第一公民资产，用 **「钩子 → 动态视图 → 摘取 → 创作」** 完整 funnel 引导用户主动整理。上游素材源只管收，markdown 知识库固化但不挑逗，笔记工具等用户手动写；我们在中间那一段 —— trigger 到 workbook 的过渡 —— 提供密度最高的工程支撑。
+**独一份的三件事**：
+1. **叙事驱动而非零散知识堆** —— 不是静态 wiki 也不是月报快照，是可复用模板 × 可批注 × 可回环
+2. **双学习路径 blog vs skill** —— 明确区分人手写和 agent 自沉淀
+3. **rule 复用回路** —— 每条 rule 有精确度反馈，同问题再犯会显式提示"这条规则不精确"
 
 ---
 
 ## 系统抽象
 
-**数据层 · 4 层 + 横切**：
+**6 视图 · 一个主视图 + 五个支持台**：
 
 ```
-L2  「作品」    ← 用户主导：blog / skill。可分享
-                                        ↑
-L1b 「视图」    ← agent 合成：query 触发、临时生成、不持久化
-                                        ↑
-L1a 「记忆」    ← agent 抽取：facts / episodic / preference / gap
-                markdown + frontmatter 存，对齐 CoALA + OKF
-                                        ↑
-L0  「原材料」  ← conv (对话) + lib (文件 / URL / web search)
-
-横切 workbook   ← 用户草稿区，L1b 和 L2 之间的过渡
+叙事 · NARRATIVE         ← 主视图：可读文章（主线 / 分叉 / 一件事）
+                           3 模板：近 X 日（Reflection 风格）/ 项目 / 自由 query
+复核台 · REVIEW           ← 4 选 1：确认写回 / 我来改写 / 与已有合并 / 丢弃
+知识 · KNOWLEDGE          ← 按 kind 检索：fact / intent / insight / rule / skill
+项目 · PROJECTS           ← 注意力分布：会话密度 + 未解意图 + 已确认率
+会话 · SESSIONS           ← L0.conv 原始材料，可锚回引用
+记忆包 · MEMORY PACK      ← 编译成 AGENTS.md，回喂给 agent
 ```
 
-**执行层**：一个 notebook agent（前台响应 query、组装 L1b；后台抽取 L1a、consolidation、纠错传播），底层执行器目前用 Claude Code，通过 [runner 契约](./docs/runner-contract.md) 可切换。
+**5 个数据 primitive**：
 
-详细见 [`docs/`](./docs)。
+| primitive | 定义 | 谁产出 |
+|---|---|---|
+| **Fact** | 多源可验证具体断言 | agent 从会话抽取 |
+| **Intent** | 用户问题/目标，pending/resolved | agent 从会话识别（trigger 好奇心的一等公民） |
+| **Insight** | 跨 fact 派生/统计观察（需要独立 pass） | agent |
+| **Rule** | 经用户复核确认后升级的规则 | 用户 promote |
+| **Narrative** | agent 合成的可读文章（非持久） | agent 按模板合成 |
+
+**双学习路径**：
+- **blog**（`data/works/blog/`）：人手写，用于分享 / 内化 / 未来的自己
+- **skill**（`data/memory/skills/`）：agent 从执行 trace 沉淀"怎么做"，人审查
+
+**关联层是一等公民**：`triggers` / `related` / `contradicts` / `supersedes` / `derived_from` / `promoted_from` —— 存在 markdown frontmatter 里，检索按"scope 是权重不是过滤器"原则加权。
+
+详见 [`docs/`](./docs)。
 
 ---
 
-## 核心哲学（不可逾越的红线）
+## 核心哲学（不可逾越）
 
-1. **「反依赖、反替代」，不反 LLM 生成**  
-   LLM 生成的内容可以用，只要不让用户产生"看完就以为自己懂了"的依赖错觉。任何 agent 合成必须显式标来源+引原文 quote；不默认进入用户"作品"。
-
-2. **「挑逗、不交付」**  
-   系统不替用户写作品、不替用户得结论。提供 trigger、素材组织、对话陪伴 —— 结论永远留给用户自己得。
-
-3. **「引擎可换、数据 portable」**  
-   所有持久化数据是 plain text + markdown，git / Obsidian / vi 都能读；agent 通过 runner 接口对接，换引擎只换 runner。
+1. **反依赖、反替代，不反 LLM 生成** —— agent 合成的内容必须显式标来源 + 引原文；不默认进入 rule/skill/blog
+2. **叙事驱动** —— 零散 fact 抓不住注意力，narrative 用主题 + metric + 段落把相关材料组织成可读故事
+3. **双学习路径别混** —— blog 是人的，skill 是 agent 的，走不同流程
+4. **挑逗不交付** —— 系统不替用户写 blog / 不替用户得结论 / 不代人签规则
+5. **引擎可换、数据 portable** —— plain markdown，git / Obsidian / vi 都能读，换 agent 只换 runner
 
 ---
 
-## 状态一览
+## 状态
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
-| **设计文档** | ✅ 完整（8 份，~2200 行） | `docs/` |
-| **L0.conv importer**（Claude web export / Claude Code JSONL） | ✅ 跑通 | `importers/` |
-| **agent runner + orchestrator + specs 骨架** | ✅ 跑通（Claude Code runner v1） | `agent/` |
-| **L1a 抽取策略** | 🔬 调优中（v1 spike 已 archive；v2 策略讨论中） | `agent/specs/`, `docs/memory-schema.md` |
-| **L1b 视图** | 📐 设计完成，待实现 | `docs/data-model.md § 2.3` |
-| **viewer** | ⚠️ v0 存在但需重构为运行时渲染 | `viewer/` |
-| **对比实验**（vs Karpathy v1 + agentmemory v2） | ✅ 可复现 | `experiment/` |
+| **设计文档 v20260810** | ✅ 定型（9 份） | `docs/` |
+| **UI 设计原型** | ✅ 已出（Claude Design） | `design/v20260810/` |
+| **L0.conv importer** | ✅ 跑通（Claude web + Claude Code） | `importers/` |
+| **Agent runner / orchestrator / specs 骨架** | ✅ 跑通 | `agent/` |
+| **facts / intents 抽取（v1）** | 🔬 spec 待实现 | `agent/specs/` |
+| **insights 派生 pass** | 📐 设计完成，待实现 | `docs/data-model.md § 3.2` |
+| **关联层（triggers/related/contradicts）** | 📐 schema 完成，待实现 | `docs/memory-schema.md § 5` |
+| **narrative 3 模板** | 📐 设计完成，待实现 | `docs/data-model.md § 2.3` |
+| **复核台 + AGENTS.md 编译** | 📐 设计完成，待实现 | `docs/agent-tools.md` |
+| **viewer（6 视图 SPA）** | ⚠️ v0 待重构 | `viewer/` |
+| **LLM Wiki 对比实验** | ✅ 可复现（v1/v2 均已跑通） | `experiment/` |
 
 ---
 
@@ -80,17 +108,16 @@ L0  「原材料」  ← conv (对话) + lib (文件 / URL / web search)
 git clone https://github.com/LuluuLii/notebook-anything.git
 cd notebook-anything
 
-# 已有 Claude web / Claude Code 对话历史？导入试试
-# Claude web export（先在 https://claude.ai/settings 下载 zip 到 data/raw/）
+# 已有 Claude web export？导入
 python3 -m importers.claude_web data/raw/<your-export.zip>
 
-# Claude Code 本地 session（默认扫 ~/.claude/projects）
+# 有 Claude Code 本地 session？默认扫 ~/.claude/projects
 python3 -m importers.claude_code
 
 # 结果在 data/conversations/anthropic/<surface>/<yyyy-mm>/<id>.json
 ```
 
-**跑 LLM Wiki 对比实验**（可选，不依赖 notebook-anything 本体）：
+**跑对比实验**（可选，不依赖 notebook-anything 本体）：
 
 ```bash
 export NOTEBOOK_SOURCE_VAULT=~/path/to/your/markdown/vault
@@ -102,20 +129,21 @@ bash experiment/setup.sh
 
 ## 文档
 
-**设计文档**（`docs/`）：
+**设计文档**（`docs/`，v20260810 版本）：
 
-- [`core-design.md`](./docs/core-design.md) —— 产品最高层：为什么做、给谁用、什么形态
-- [`data-model.md`](./docs/data-model.md) —— 数据层架构：L0/L1a/L1b/L2/workbook 各层契约
-- [`memory-schema.md`](./docs/memory-schema.md) —— L1a 字段级 schema（含 OKF 兼容 + lint + 生命周期）
-- [`agent-tools.md`](./docs/agent-tools.md) —— agent 暴露给 runner 的工具表面
-- [`runner-contract.md`](./docs/runner-contract.md) —— agent 执行三层契约（Runner / Orchestrator / Spec）
-- [`conversation-schema.md`](./docs/conversation-schema.md) —— L0.conv 的跨 provider 统一 schema
-- [`deployment.md`](./docs/deployment.md) —— code 走 git / data 走 iCloud 的双仓策略
-- [`research-references.md`](./docs/research-references.md) —— 未来瓶颈备选方案（Knowledge Graph、Ebbinghaus 衰减、hybrid search 等）
+- [`core-design.md`](./docs/core-design.md) —— 产品最高层：为什么做、6 视图、5 primitive、双学习路径
+- [`data-model.md`](./docs/data-model.md) —— 数据层：narrative 3 模板、关联层、scope-as-weight 检索
+- [`memory-schema.md`](./docs/memory-schema.md) —— facts/intents/insights/rules/skills 字段 schema
+- [`agent-tools.md`](./docs/agent-tools.md) —— agent 暴露给 runner 的工具（含 narrative 3-stage pipeline）
+- [`runner-contract.md`](./docs/runner-contract.md) —— agent 执行三层契约
+- [`conversation-schema.md`](./docs/conversation-schema.md) —— L0.conv 跨 provider 统一 schema
+- [`deployment.md`](./docs/deployment.md) —— code 走 git / data 走 iCloud
+- [`research-references.md`](./docs/research-references.md) —— 关联层深化 + 未来备选
 
 **实验文档**：
 
 - [`experiment/README.md`](./experiment/README.md) + [`experiment/RUNBOOK.md`](./experiment/RUNBOOK.md) —— LLM Wiki v1/v2 对比复现
+- `design/v20260810/Notebook.dc.html` —— Claude Design 产出的产品原型
 
 ---
 
@@ -123,13 +151,15 @@ bash experiment/setup.sh
 
 ```
 notebook-anything/
-├ docs/                   ← 8 份设计文档（在 git）
-├ agent/                  ← notebook agent 代码（runner / orchestrator / specs）
-├ importers/              ← L0.conv importer（Claude web / Claude Code）
-├ viewer/                 ← viewer build.py + assets（v0，需重构）
-├ experiment/             ← LLM Wiki v1 / v2 对比实验
+├ AGENTS.md               ← 记忆包编译产物（agent 载入）
+├ docs/                   ← 8 份设计文档
+├ design/v20260810/       ← 产品原型 HTML
+├ agent/                  ← notebook agent 代码
+├ importers/              ← L0.conv importer
+├ viewer/                 ← v0 静态渲染（待重构为 SPA）
+├ experiment/             ← LLM Wiki v1/v2 对比实验
 ├ .claude/                ← Claude Code project 配置（gitignore）
-├ data/                   ← 用户数据（gitignore，用 iCloud 同步）
+├ data/                   ← 用户数据（gitignore，走 iCloud）
 └ README.md
 ```
 
@@ -137,17 +167,17 @@ notebook-anything/
 
 ## 贡献 / 讨论
 
-这是个人项目，欢迎 issue / discussion。特别欢迎：
+个人项目，欢迎 issue / discussion。特别欢迎：
 
 - 你在其他 agent（OpenClaw / Hermes / ...）上跑 notebook-anything 的经验
-- 你自己的 L1a 抽取策略 / prompt 优化
-- 对 [research-references.md](./docs/research-references.md) 里那些"未来备选方案"的实证反馈
+- 你自己的 fact / intent / insight 抽取 prompt 调优
+- narrative 模板设计反馈（尤其想看你不同场景下的模板变体）
 
 ---
 
 ## 依赖
 
-- **Python** 3.11+（用 stdlib `tomllib`，无外部 py 依赖）
+- **Python** 3.11+（stdlib only；用 `tomllib`）
 - **Claude Code** 已登录（[claude.com/product/claude-code](https://claude.com/product/claude-code)）
 - **Node 18+**（experiment 部分要跑 agentmemory）
 

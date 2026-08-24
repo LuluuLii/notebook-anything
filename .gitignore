@@ -39,3 +39,9 @@ experiment/comparison-report.md
 node_modules/
 package-lock.json
 yarn.lock
+
+# ===== design/ 部分 =====
+# 用户上传的参考截图（可能含个人素材，保守 ignore）
+design/*/uploads
+design/*/.thumbnail
+design/.DS_Store

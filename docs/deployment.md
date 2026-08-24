@@ -65,26 +65,38 @@ brctl download "$HOME/Library/Mobile Documents/com~apple~CloudDocs/notebook-anyt
 
 ---
 
-## 3. data/ 内部布局回顾
+## 3. data/ 内部布局回顾（v20260810）
 
 ```
-data/                              # 全部 iCloud 同步，不进 git
-├ conversations/                   # L0.conv（importer 写）
-├ library/                         # L0.lib（用户放）
-├ raw/                             # 原始 export 包，可随时删
-├ memory/                          # L1a（agent 写、用户对话纠错）
-│   ├ semantic/  episodic/  preference/  gap/  procedural/
-│   ├ INDEX.md   ← 自动生成的目录
-│   └ LOG.md     ← append-only 变更日志
-├ cache/                           # 派生数据，丢了 1 分钟重建
-│   ├ working/   ← staging tier
-│   ├ views/     ← L1b 缓存
-│   ├ lint/      ← 健康检查报告
-│   └ tool-log.jsonl
-├ workbooks/                       # 用户草稿
-└ works/                           # L2 用户作品
-    ├ blog/  └ skill/
+notebook-anything/
+├ AGENTS.md                        # 记忆包编译产物（agent 载入，在项目根）
+├ data/                            # 全部 iCloud 同步，不进 git
+│   ├ conversations/               # L0.conv（importer 写）
+│   ├ library/                     # L0.lib（用户放）
+│   ├ raw/                         # 原始 export，可删
+│   ├ memory/                      # L1a
+│   │   ├ facts/                   # agent 抽取的可验证断言
+│   │   ├ intents/                 # 用户问题（pending/resolved）
+│   │   ├ insights/                # 跨 fact 派生 / 统计
+│   │   ├ rules/                   # 人 promoted 的规则（agent 只能 propose）
+│   │   ├ skills/                  # agent 执行 trace 沉淀（人审后可入 AGENTS.md）
+│   │   ├ INDEX.md
+│   │   └ LOG.md
+│   ├ cache/                       # 派生数据，可重建
+│   │   ├ narratives/              # narrative HTML 缓存
+│   │   ├ lint/
+│   │   └ tool-log.jsonl
+│   ├ annotations/                 # 用户在 narrative 上的批注
+│   └ works/
+│       └ blog/                    # 人手写（agent 不能 write）
 ```
+
+**变化 vs v0**：
+- `memory/semantic/episodic/preference/gap/procedural` → **`facts/intents/insights/rules/skills`**（新五分类）
+- `workbooks/` 移除（编辑动作直接在 narrative 上批注 → annotations/）
+- 新增 `annotations/`
+- `works/skill/` 移到 `memory/skills/`（skill 是 agent 沉淀不是人的作品）
+- `AGENTS.md` 出现在项目根（agent 载入位置）
 
 ---
 

@@ -1,276 +1,323 @@
-# notebook-anything · agent 工具表面
+# notebook-anything · Agent 工具表面（v20260810）
 
-> 这是 notebook 暴露给底层 agent runner（v1: Claude Code）的工具清单。
-> 借鉴 [OpenClaw memory-wiki 的 5 个 wiki 工具](https://docs.openclaw.ai/plugins/memory-wiki) 和 [Karpathy LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的 ingest/query/lint 三操作。
->
+> notebook 暴露给底层 agent runner（v1: Claude Code）的工具清单。
 > 上下文：[`core-design.md`](./core-design.md) / [`data-model.md`](./data-model.md) / [`memory-schema.md`](./memory-schema.md) / [`runner-contract.md`](./runner-contract.md)
 
 ---
 
 ## 1. 设计原则
 
-1. **memory 直接写 + 强制 audit**：agent 直接 write memory（创建 / 修改 / invalidate / archive），**无需任何前置审批**，但每次写入必须留 LOG.md。
-   - 后台抽取、consolidation、用户对话纠错 —— 全部走同一个 write 路径，统一机制
-   - 不设 propose / apply / undo 特殊路径。"撤回"通过追加一次对话让 agent 重新写实现 —— 哲学和机制统一：所有 memory 变更都是"agent 从对话识别不一致然后 write"
-   - 兜底：用户可以直接 `vi data/memory/<type>/<id>.md`；LOG.md 永远可查
-2. **L0 永远只读**：agent 不能改 conversations / library。
-3. **L1b 不暴露写 API**：L1b 是合成产物，agent 只能 render 不能 edit。
-4. **workbook 半写**：agent 可以 append（响应用户"帮我记一下"），但不能改/删用户已有内容。
-5. **L2 完全只读给 agent**：agent 可以 read 引用，但不能写 L2 —— 那是用户主权区域。
+1. **agent 直接写 memory + 强制 audit + 无 undo API**：agent 直接 write facts/intents/insights/skills，每次写入必须 LOG.md 留痕。"撤回"通过追加对话让 agent 重新 write 实现。哲学统一：所有 memory 变更走同一路径。
+2. **rules 只能人 promote**：agent **不能直接写 rules/**，只能在复核队列里 propose；用户在复核台 4 选 1 触发 promote。
+3. **blog 只能人写**：agent read-only；不能 write `data/works/blog/`。
+4. **L0 只读**：agent 不能改 conversations / library / raw。
+5. **narrative 不暴露写 API**：ephemeral，只能 generate；用户想保留就摘取进 blog。
+6. **annotation 是用户写的**：agent 可以 read 用户的 annotation（作为 review queue 权重信号），但不能代写。
 
 ---
 
 ## 2. 工具清单
 
-### 2.1 memory 层
+### 2.1 Memory 层
 
 #### `notebook_memory_search`
 
-按 tag / 语义 / 时间 / type 检索 active memory。
+按 kind / tag / 语义 / 关联检索 memory。
 
 ```yaml
 input:
-  query: string                # 自然语言或关键词
+  query: string?                # 自然语言或关键词
   filter:
-    type: [semantic, gap]?     # 限制 type
-    tags: ["openclaw memory"]? # tag 匹配（任一）
-    status: active?            # 默认 active
-    since: 2026-06-01?         # event_time 下限
-  limit: 20                    # 默认 20
+    kind: [fact, intent]?       # 限 type
+    tags: ["openclaw"]?         # tag 任一匹配
+    status: [active, pending]?  # 默认 [active]
+    since: 2026-06-01?
+    associated_with: <mem_id>?  # 只找和这条关联的
+    open_intents_only: bool?    # 只找 status=open 的 intent
+  limit: 20
 output:
   hits:
-    - id: mem_sem_a1b2c3d4
-      type: semantic
+    - id: mem_fact_a1b2c3d4
+      kind: fact
       title: "..."
       tags: [...]
       confidence: high
-      snippet: "... body 前 200 字符 ..."
+      snippet: "..."
       score: 0.87
       evidence_count: 2
+      association_hint: "triggered_by mem_intent_xxx"?
 ```
-
-**何时调用**：L1b 合成第一步、用户对话回答时、纠错前找相关 memory。
 
 ---
 
 #### `notebook_memory_get`
 
-按 id 拿一条完整 markdown（frontmatter + body）。
+按 id 拿完整 markdown（frontmatter + body） + 解引 evidence。
 
 ```yaml
 input:
-  id: mem_sem_a1b2c3d4
+  id: mem_fact_a1b2c3d4
+  expand_evidence: bool         # 是否把 evidence.conv_id 展开成原文段落
 output:
-  frontmatter: {...}    # 完整 frontmatter
-  body: "..."           # 完整 body
-  evidence_expanded:    # 解引 evidence，把原文 conv 段落带回来
+  frontmatter: {...}
+  body: "..."
+  evidence_expanded:
     - kind: conv_turn
       conv_id: ...
       turn: 23
       quote: "..."
-      conv_url: file://.../conversations/.../<surface>/<conv_id>.html#turn-23
+      conv_url: "file:///.../conv.html#turn-23"
+  associations:                 # 关联层的 memory 简要摘要
+    triggers: [{id, title}, ...]
+    related: [...]
+    contradicts: [...]
 ```
-
-**何时调用**：search 之后要细看；要引用前确认全文。
 
 ---
 
 #### `notebook_memory_write`
 
-直接写 memory —— 唯一的写入路径。后台抽取、consolidation、用户对话纠错全部走这个，**无前置审批**。
+直接写 memory。**唯一写入路径**（除 rules —— 见 `notebook_promote_to_rule`）。
 
 ```yaml
 input:
-  changes:                      # 可一次写多条（原子）
-    - op: create                # create | update | invalidate | archive
-      type: semantic            # create 时必填
+  changes:                      # 一次可写多条（原子）
+    - op: create                # create | update | invalidate | archive | discard
+      kind: fact                # fact | intent | insight | skill（不能是 rule）
       body: "..."
-      frontmatter:              # 通用字段（见 memory-schema.md）
+      frontmatter:
         tags: [...]
         evidence: [...]
-        supersedes: [...]?
+        triggers: [...]?        # fact 才有意义
         contradicts: [...]?
-        confidence: high?
-    - op: invalidate
-      id: mem_sem_a1b2c3d4
-      superseded_by: <new_mem_id>?   # 同一次写入里 reference 上面 create 的
-  source_signal: extracted | consolidation | user_correction
+        ...
+    - op: update
+      id: mem_fact_a1b2c3d4
+      patch:
+        status: invalidated
+        superseded_by: <new_id>
+  source_signal: extracted | user_correction | consolidation | agent_trace
   rationale: "..."              # 写入原因，进 LOG.md
 output:
   written:
-    - mem_id: mem_sem_xxx
+    - mem_id: mem_fact_xxx
       op: create
-    - mem_id: mem_sem_a1b2c3d4
-      op: invalidate
-  log_entries: [...]            # 已写入 LOG.md 的行
-```
-
-**约束**：
-
-- 不需要任何前置审批 / 用户确认
-- 写入立即落盘（markdown 文件 + frontmatter 更新）
-- 每次写入自动追加 LOG.md（含 source_signal 区分来源）
-- 同一调用里的多个 changes 原子提交（要么都成功，要么都不动）
-- conflict（同一 id 被并发改）→ 后写者覆盖 + LOG 记 "overwrite from <prev_state>"，不抛错
-
-**何时调用**：
-- 后台从新 conv 抽取 → `source_signal=extracted`
-- consolidation 合并 / 标矛盾 → `source_signal=consolidation`
-- 用户对话纠错时 agent 主动 write → `source_signal=user_correction`，agent 在对话回复里报告改了啥
-
-**"撤回"怎么做**：没有 undo API。如果用户对结果不满意，**再聊一次**让 agent 重新 write —— 这个机制和初次纠错完全一致，统一无歧义。兜底是用户直接 `vi data/memory/<type>/<id>.md`。
-
----
-
-#### `notebook_memory_promote`
-
-把 `data/cache/working/` 里的 candidate 提升为 active memory（借鉴 LLM Wiki v2 的 working → semantic 流程）。详见 [`data-model.md § 2.1.5`](./data-model.md)。
-
-```yaml
-input:
-  scope:
-    candidate_ids: [...]?      # 限定 id；省略则扫全部
-    older_than: 48h?           # 只处理超期的
-  policy:
-    confidence_threshold: medium  # 低于此的不 promote
-    dedupe: true                  # 合并近义 candidate
-    contradict_check: true        # 检测和 active memory 矛盾
-    dry_run: false
-output:
-  promoted: [<mem_id>, ...]
-  discarded: [<candidate_id>, ...]
-  conflicts:                   # 发现的冲突，等用户审核
-    - candidate: ...
-      conflicts_with: ...
-      reason: "..."
   log_entries: [...]
 ```
 
-**何时调用**：`on_schedule_daily` 自动；用户在 viewer 上"整理库"按钮；debug 用 `dry_run: true`。
+**约束**：
+- **不能 create/update kind=rule**（会 error `mem_write_rule_forbidden`）；rules 走 promote
+- 每次写入自动追加 `data/memory/LOG.md`
+- 同调用里的多条 changes 原子提交
+- 冲突（同 id 并发改）→ 后写覆盖 + LOG 记 "overwrite from <prev_state>"
+
+---
+
+#### `notebook_promote_to_rule`
+
+把 pending fact / insight 升级成 rule 并触发 AGENTS.md 重编译。**仅在复核台"确认"或"改写"动作后调用**。
+
+```yaml
+input:
+  source_id: mem_insight_e5f6a1b2      # 从谁升级
+  edit_kind: confirmed | rewritten | merged
+  body_override: "..."?                # rewritten 时给新的 body
+  merge_with_rule_id: mem_rule_...?    # merged 时的目标
+  promoted_by: user                    # v1 只允许 user
+output:
+  rule_id: mem_rule_r001
+  agents_md_new_version: 8
+  log_entry: "..."
+```
+
+**副作用**：
+1. 写 `data/memory/rules/mem_rule_r001.md`
+2. 源 memory 打 `promoted_to_rule: mem_rule_r001`
+3. 自动调 `notebook_compile_agents_md`
 
 ---
 
 #### `notebook_memory_lint`
 
-跑健康检查，详见 [`memory-schema.md § 7`](./memory-schema.md)。
+健康检查，详见 [`memory-schema.md § 8`](./memory-schema.md)。
 
 ```yaml
 input:
-  scope: all | type:semantic | tag:"openclaw memory"
+  scope: all | kind:fact | tag:"openclaw"?
 output:
   errors: [...]
   warnings: [...]
   info: [...]
-  report_path: data/cache/lint/2026-06-30.md
+  report_path: data/cache/lint/2026-08-24.md
 ```
-
-**何时调用**：定时 03:00；viewer 上"健康检查"按钮；consolidation 之前。
 
 ---
 
-### 2.2 L1b 视图层
+### 2.2 Narrative 层
 
-#### `notebook_l1b_render`
+#### `notebook_narrative_generate`
 
-按用户 query 动态生成 L1b HTML —— **agent 自主决定页面形态**（详见 [`data-model.md § 2.3`](./data-model.md)）。
+按 template + query 动态生成 narrative HTML。**生成过程有 3 阶段可视化**（对齐 design/v20260810）。
 
 ```yaml
 input:
-  query: "OpenClaw gateway 是怎么设计的"
-  scope:                        # 可选，限制材料范围
-    tags: ["openclaw"]?
-    since: 2026-04-01?
+  template_kind: time_window | project | query   # 3 模板任一
+  query: string?                                   # query 模板必填
+  scope:
+    time_range: [start, end]?                      # time_window 模板
+    project: <project_slug>?                       # project 模板
+    tags: [...]?
     mem_ids: [...]?
   cache_strategy: use_or_create | force_regenerate
+  stream: bool                                     # true = SSE 流式回传 3 阶段进度
 output:
-  page_path: data/cache/views/<cache_key>.html
+  page_path: data/cache/narratives/<cache_key>.html
   page_url: file://...
   metadata:
     cache_key: <hash>
+    template_kind: time_window
     memory_index_version: 47
-    mem_ids_used: [...]
+    mem_ids_used: [...]                            # 该 narrative 引用的所有 mem
+    stages_log:                                    # 3 阶段执行痕迹
+      - {stage: 选材, at: T0, picked_count: 10, total: 42}
+      - {stage: 聚焦, at: T1, kept: 6, dropped: 4}
+      - {stage: 写作, at: T2, sections: 3, evidences: 12}
     generated_at: ...
     cache_hit: false
 ```
 
-**约束**（不定模板，但这 5 条强制）：
+**强制约定**（不定模板，但 5 条硬约束）：
 
-- 单页 self-contained HTML，CSS/JS 全 inline，无外部资源
-- ≤2MB（远小于 Claude Code Artifacts 的 16MB 上限）
-- 顶部 meta strip：query / generated_at / index_version / cache_key
-- 每条 claim 可 hover 出 evidence quote + conv 跳链
-- 底部免责 footer：合成视图未经用户确认，需摘取到 workbook 才保存
+- 单页 self-contained HTML；CSS/JS 全 inline；无外部资源
+- ≤2MB
+- 顶部 meta strip
+- 每条 claim 可 hover 出 evidence + conv 跳链，evidence 按 `fact / insight / intent` 分色 chip
+- 底部免责 footer + action bar（去复核 / 查看记忆包）
 
-**不约束的**：
+**候选池选材原则**（scope-as-weight，详见 [`data-model.md § 3`](./data-model.md)）：
 
-- 页面结构 / section 划分 / 视觉风格 —— agent 看 query 自决
-- 不预设 page_kind 枚举
-- 不强制 design tokens CSS
-
----
-
-### 2.3 workbook 层
-
-#### `notebook_workbook_create`
-
-新建一个 workbook。
-
-```yaml
-input:
-  slug: openclaw-gateway-review  # 文件夹名
-  title: "OpenClaw gateway 设计复盘"
-  seed_from_l1b: <cache_key>?    # 可选：从某个 L1b 页起步
-output:
-  workbook_path: data/workbooks/<slug>/
+```
+候选池加权：
+  scope 内 memory       × 1.5
+  scope 外语义相似的    × 0.6  (embedding cosine > 0.75)
+  open intents         × 1.3  (永远有资格)
+  disputed 状态        × 1.4  (值得被 surface)
+  base by kind：fact=1.0, intent=1.5, insight=1.2
 ```
 
 ---
 
-#### `notebook_workbook_append`
+### 2.3 复核 · Review 层
 
-追加内容到 workbook 的特定文件。
+#### `notebook_review_queue`
+
+拉 pending 待复核队列。
 
 ```yaml
 input:
-  slug: openclaw-gateway-review
-  target: notes.md | dialog.md | quotes/q-<n>.md
-  content: "..."
-  source_ref:                    # 这段内容从哪来
-    kind: l1b_extract | dialog | user_typed
-    mem_ids: [...]?
-    conv_refs: [...]?
+  filter:
+    kind: [fact, insight]?
+    since: 2026-08-01?
+    min_priority: 0.5?
+  order_by: priority | date_desc
+  limit: 20
 output:
-  appended_to: data/workbooks/<slug>/notes.md
-  bytes_added: 312
+  queue:
+    - id: mem_insight_e5f6a1b2
+      kind: insight
+      title: "..."
+      snippet: "..."
+      priority: 0.87
+      priority_reasons:                # 为什么排这么前
+        - "rule candidate (×1.5)"
+        - "answers open intent (×1.3)"
+        - "3 evidences"
+      evidence_count: 3
+      annotation_count: 1              # 用户批注过
+  total_pending: 42
+  progress: {done: 8, total: 50, pct: 0.16}
+```
+
+---
+
+#### `notebook_review_act`
+
+执行 4 选 1 复核动作。
+
+```yaml
+input:
+  memory_id: mem_insight_e5f6a1b2
+  action: confirm | rewrite | merge | drop
+  rewrite_body: "..."?              # rewrite 时必填
+  merge_target: <mem_id>?           # merge 时必填
+  create_rule: bool?                # confirm/rewrite 时如果打勾 → 触发 promote_to_rule
+output:
+  applied: {memory_id, action, new_state}
+  rule_created: <mem_rule_...>?     # 若触发 promote
+  agents_md_new_version: 8?         # 若触发 recompile
+  log_entry: "..."
 ```
 
 **约束**：
-
-- 只 append，不 modify 已有内容
-- 用户在 viewer 上"摘取" L1b 内容时，UI 调这个
-- agent 在 dialog 里回答时，也通过这个写入 `dialog.md`
+- `confirm` → 状态改 active；若 `create_rule=true` 且是 fact/insight → 触发 promote_to_rule
+- `rewrite` → 新建 memory + 原 memory `superseded_by` 新 id + `promoted_from` 反指
+- `merge` → 两条合并（evidence 累加、confidence 取 max、tags 并集）
+- `drop` → status=discarded（**不删文件**）
 
 ---
 
-#### `notebook_workbook_list`
+### 2.4 记忆包 · AGENTS.md 层
 
-列出已有 workbook（用 trigger 首页提示"你最近在写什么"）。
+#### `notebook_compile_agents_md`
+
+从 `data/memory/rules/` + 未解 intents + 已审 skills 编译成 `AGENTS.md`。
 
 ```yaml
+input:
+  dry_run: bool                        # true = 只返回 diff 不写盘
+  include_skills: bool                 # 是否引用 skills（v1.5 才有 skill）
 output:
-  workbooks:
-    - slug: openclaw-gateway-review
-      title: ...
-      created_at: ...
-      updated_at: ...
-      status: draft | graduated_to_L2
-      notes_chars: 1248
-      quote_count: 7
+  path: AGENTS.md
+  new_version: 8
+  diff_summary:
+    - "+ 1 rule (mem_rule_r002)"
+    - "- 1 open intent resolved (mem_intent_zzz)"
+  content_preview: "..."               # 前 500 字符
 ```
+
+**约束**：
+- 编译幂等：同一 memory 状态多次编译产物一致
+- **每次编译 = 一个版本**（AGENTS.md 首行注释里带 `<!-- v8 · 2026-08-24 -->`）
+- git commit 天然承载 diff 历史
 
 ---
 
-### 2.4 L0 / L2 只读
+### 2.5 Annotation 层
+
+#### `notebook_annotation_write`
+
+用户在 narrative 上做的批注。
+
+```yaml
+input:
+  annotates: mem_insight_e5f6a1b2      # 挂在哪条 memory 上
+  narrative_context: "近 7 日 narrative 的第 2 段"
+  body: "..."
+  kind: comment | correction | rewrite_proposal
+  author: user
+output:
+  annotation_id: ann_...
+  memory_priority_updated: 0.87 → 0.92  # 被批注的 memory 权重提升
+```
+
+**触发效果**：
+- 存到 `data/annotations/<id>.md`
+- 目标 memory 的 `annotations: [...]` 数组追加
+- Review queue 权重重新计算
+
+---
+
+### 2.6 L0 / Blog 只读
 
 #### `notebook_conv_get`
 
@@ -278,31 +325,28 @@ output:
 
 ```yaml
 input:
-  conv_id: anthropic:claude_web:0ecaea2b-...
-  turn_range: [20, 30]?           # 可选，省略则全文
+  conv_id: anthropic:claude_web:0ec...
+  turn_range: [20, 30]?
 output:
   conv_meta: {title, created_at, surface, ...}
   turns: [{turn, role, text, ...}, ...]
 ```
 
-**何时调用**：L1b render 需要展开 evidence 上下文；用户问"这条 fact 上下文是啥"。
-
 ---
 
-#### `notebook_works_search`
+#### `notebook_blog_search`
 
-按引用 / tag / kind 检索用户已有 L2 作品（不可写）。
+按 references / tag 检索 blog（read-only）。
 
 ```yaml
 input:
-  query: ?
-  references: [<mem_id>]?        # "哪些作品引用了这条 memory"
-  kind: blog | skill?
+  query: string?
+  references: [<mem_id>]?
 output:
-  hits: [{slug, kind, title, updated_at, references[]}, ...]
+  hits: [{slug, title, updated_at, references[]}, ...]
 ```
 
-**何时调用**：用户问"我以前关于 X 写过什么"；agent 提示"这条 mem 已经被你写进 blog X 了，可以直接引"。
+**agent 不能 write blog**（error `blog_write_forbidden`）。
 
 ---
 
@@ -311,57 +355,66 @@ output:
 ```
 agent/
 └ tools/
-    ├ memory.py         # search / get / write / promote / lint
-    ├ l1b.py            # render
-    ├ workbook.py       # create / append / list
-    └ conv.py           # conv_get / works_search
+    ├ memory.py         # search / get / write / lint
+    ├ rule.py           # promote_to_rule
+    ├ narrative.py      # generate (含 3 stage pipeline)
+    ├ review.py         # queue / act
+    ├ agents_md.py      # compile_agents_md
+    ├ annotation.py     # annotation_write
+    └ conv_blog.py      # conv_get / blog_search (read-only)
 ```
 
-每个工具是一个 Python 函数 + 一份 JSON schema 文档（便于 Claude Code 通过 MCP 或 `--agents` 配置发现）。
-
-在 Claude Code 中暴露的实现路径有两种，**v1 走 a**：
-
-- **(a) MCP server**：`agent/tools/server.py` 跑一个本地 MCP server，Claude Code 通过 `mcp.json` 配置发现，工具自动注入
-- **(b) Skills**：每个工具一份 markdown skill，Claude Code 通过 `/skills` 发现 —— 适合简单工具，复杂的不推荐
+在 Claude Code 中通过 MCP server 暴露，v1 走 project-local `.claude/settings.local.json`。
 
 ---
 
-## 4. 与其他系统的工具对比（参考）
+## 4. 与其他系统的工具对比
 
-| 项目 | 工具集 | 我们对应 |
+| 系统 | 工具集 | 我们对应 |
 |---|---|---|
-| **OpenClaw memory-wiki** | `wiki_status` / `wiki_search` / `wiki_get` / `wiki_apply` / `wiki_lint` | search + get + write + lint |
-| **Karpathy LLM Wiki** | `ingest` / `query` / `lint` | write（含 promote）+ L1b render + lint |
-| **Claude Code Artifacts** | 内部生成 + `/share` | `l1b_render` 单页生成 |
-| **Mem0** | `add` / `update` / `delete` / `search` | write 单一接口（不允许 delete，只 invalidate）+ search |
+| **OpenClaw memory-wiki** | wiki_status / wiki_search / wiki_get / wiki_apply / wiki_lint | search + get + write + lint |
+| **agentmemory (v2)** | 53 MCP tools（observe/remember/consolidate/...） | write（合并 observe/remember）+ review 层显式化 |
+| **Karpathy LLM Wiki** | ingest / query / lint | write（含 promote_to_rule）+ narrative_generate + lint |
+| **Claude Code Artifacts** | 内部生成 + /share | narrative_generate（3 stage pipeline） |
+| **Claude Reflection** | 内部生成（月报） | narrative_generate(time_window) 复用样式 |
+
+**独有工具**：
+- `notebook_review_act` — 显式的 4 选 1 复核动作（Karpathy / agentmemory 都没有 review queue 这一层）
+- `notebook_promote_to_rule` — 显式的"人签字"动作
+- `notebook_compile_agents_md` — rule + intent 编译成 agent-facing 契约文档
 
 ---
 
-## 5. 不暴露的能力（明确划界）
+## 5. 不暴露的能力
 
-- **不暴露 conv 写入**：导入器是离线工具，不通过工具暴露给 agent
-- **不暴露 L2 写入**：避免 agent 替用户写作品
-- **不暴露 raw memory delete**：永远只 invalidate / archive，保留可溯源
-- **不暴露 cache 操作**：cache 是实现细节，agent 不该感知
-- **不暴露 user identity / setting**：避免 agent 反向探测/篡改用户配置
+- **conv write** — importer 是离线工具
+- **blog write** — 人手写
+- **rule 直接 create/update**（走 promote_to_rule）
+- **narrative persistent write**（narrative 是 ephemeral）
+- **cache 操作**（实现细节）
+- **user identity / settings**（避免 agent 反向探测）
+- **memory hard delete**（永远只 invalidate/archive/discard，不 rm）
+- **AGENTS.md 手动编辑**（走 compile_agents_md，避免和 rule 源脱节；如果用户想手动改就直接改 `data/memory/rules/*.md` 然后重编译）
 
 ---
 
-## 6. 错误处理与可观测性
+## 6. 错误处理
 
-每个工具返回都带：
+每个工具返回带：
 
 ```yaml
 error: null | {code, message, hint}
-trace_id: <uuid>           # 便于追溯
+trace_id: <uuid>
 duration_ms: 312
-warnings: [...]            # 非阻塞警告
+warnings: [...]
 ```
 
-错误码约定（前缀按工具）：
+错误码前缀：
 
-- `mem_search_*`：`mem_search_no_hits` / `mem_search_invalid_filter`
-- `mem_write_*`：`mem_write_invalid_change` / `mem_write_missing_evidence` / `mem_write_orphan_supersedes`
-- `l1b_*`：`l1b_no_relevant_memory` / `l1b_render_too_large`
+- `mem_search_*` / `mem_write_*` / `mem_lint_*`
+- `rule_*`：`rule_promote_source_invalid` / `rule_promote_not_pending`
+- `narrative_*`：`narrative_no_relevant_memory` / `narrative_render_too_large` / `narrative_unknown_template`
+- `review_*`：`review_act_invalid_action` / `review_merge_target_missing`
+- `annotation_*`：`annotation_target_not_found`
 
-所有调用日志写 `data/cache/tool-log.jsonl`（git ignore），供 debug 和成本统计。
+工具调用日志写 `data/cache/tool-log.jsonl`（git ignored）。

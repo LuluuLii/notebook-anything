@@ -1,39 +1,39 @@
-# notebook-anything · 调研索引与未来备选方案
+# notebook-anything · 调研索引与备选方案
 
-> 这是技术调研的归档文档。**当前 v1 不实施**，但**遇到具体瓶颈时**回来查、按需引入。
-> 上下文：[`core-design.md`](./core-design.md)（含同类系统对比）。
+> 技术调研归档 + 已经采纳但需要深化的方向。上下文：[`core-design.md`](./core-design.md)（含同类系统对比）。
 
-每节结构：**问题 / 业界方案 / 我们何时考虑 / 实施成本估计**。
+每节结构：**问题 / 业界方案 / 我们当前的对应 / 实施成本**。
 
 ---
 
-## 1. 知识图谱（Knowledge Graph）层
+## 1. 关联层 · Knowledge Graph（v20260810 起 = 核心）
 
-**问题**：当 memory 数量 >5K，纯 tag + supersedes/contradicts/related 三种边可能不够表达复杂关系；用户问"X 影响了哪些下游"时，纯 list 答不好。
+**问题**：narrative 的深度依赖 fact 之间的关联密度。纯 tag 检索找不到"这次沙箱失败和 3 个月前的权限边界那条 fact 有关"，narrative 就写不出"这次和之前的关联/演进/冲突"。
 
-**业界方案（LLM Wiki v2 / Zep / Graphiti）**：
+**v20260810 后的定位变化**：这一层从 "v2 未来备选" 升级为 **v1 一等公民**。原因见 [`data-model.md § 3`](./data-model.md) 关于"关联优先于窗口"的原则。
 
-- **typed relationships**（不只 supersedes）：`uses`, `depends_on`, `contradicts`, `caused`, `fixed`, `implements`, `refines`
-- **entity extraction**：从 body 抽出实体（人 / 项目 / 库 / 概念 / 文件 / 决策）
-- **graph traversal queries**：start at entity X, walk outward via relation R, depth N
+**当前实现（v1）**：schema 层 5 种 edge 类型 —— `triggers` / `triggered_by` / `related` / `contradicts` / `supersedes` / `superseded_by` / `derived_from` / `promoted_from`。见 [`memory-schema.md § 5`](./memory-schema.md) 关联字段矩阵。
 
-**Zep 的具体做法**（[arxiv 2501.13956](https://arxiv.org/abs/2501.13956)）：
+**关联发现 pass（v1）**：
 
-- 用 LLM 抽 entity 和 edge
-- 时序知识图谱（bitemporal: event_time + ingestion_time）
-- 新 edge 进来时 LLM 检测和已有 edge 的矛盾
-- 矛盾 → invalidate 旧 edge
+- **语义相似度层**：embedding cosine > 0.75 → 写 related edge
+- **intent-fact triggers 层**：搜 fact 匹配 open intent，LLM judge 是否算"回答"
+- **冲突检测层**：同 tag 的 active fact 对 LLM judge → contradicts/supersedes
+- **insight derivation 层**：扫 fact 找统计模式（"5/7 出在权限"）→ 创建 insight
 
-**我们何时考虑**：
+**业界参考（继续深化空间）**：
 
-- memory 数量超 5K 且 tag 检索召回率 < 70%
-- 用户多次问"X 和 Y 关系是什么"答得不好
-- L1b contrast 视图依赖手工 `contradicts` 字段已经不够用
+- **Zep temporal KG** ([arxiv 2501.13956](https://arxiv.org/abs/2501.13956))：bitemporal + LLM 冲突检测 —— 我们的模式和它高度相似
+- **Graphiti (Neo4j)**：增量 real-time KG 更新
+- **agentmemory (v2)**：typed relationships 更丰富（`uses`/`depends_on`/`caused`/`fixed`）
 
-**实施成本**：
+**未来深化**：
 
-- 简化版（用现有 contradicts/related + tag 共现做 graph）：1 周
-- 完整版（LLM 抽 entity + edge + 矛盾检测）：3-4 周；要专门评估 prompt 质量
+- v1.5：给 fact 之间加 `uses` / `depends_on` 这种 typed relationship（补 5 种）
+- v2：图数据库 backend（当前是 markdown frontmatter + 内存图）
+- v2：可视化 UI（当前用户从 narrative 里看关联，不直接看 graph）
+
+**当前决策**：**保持 markdown + frontmatter 存关联（不引入 DB）**，因为可读性和 portability 是 v1 最重要的约束。图的能力通过检索 + narrative 合成体现，不通过独立 graph UI。
 
 ---
 
