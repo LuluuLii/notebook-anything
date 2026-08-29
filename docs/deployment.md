@@ -65,7 +65,7 @@ brctl download "$HOME/Library/Mobile Documents/com~apple~CloudDocs/notebook-anyt
 
 ---
 
-## 3. data/ 内部布局回顾（v20260810）
+## 3. data/ 内部布局回顾（v20260810 · IA rev v20260825）
 
 ```
 notebook-anything/

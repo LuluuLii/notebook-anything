@@ -6,7 +6,7 @@
 > - **人** 从叙事视角看清自己的注意力和认知漂移，然后回头改写/确认那些结论
 > - 确认过的规则再回喂给 agent → 形成"人机对齐的复用回路"
 
-**⚠️ 状态**：设计定型（v20260810），核心代码骨架跑通，抽取策略实施中。
+**⚠️ 状态**：设计定型（v20260825，IA 三分栏重构），核心代码骨架跑通，抽取策略实施中。
 
 ---
 
@@ -42,16 +42,25 @@
 
 ## 系统抽象
 
-**6 视图 · 一个主视图 + 五个支持台**：
+**6 视图 · 三分栏**（v20260825 IA）：
 
 ```
-叙事 · NARRATIVE         ← 主视图：可读文章（主线 / 分叉 / 一件事）
-                           3 模板：近 X 日（Reflection 风格）/ 项目 / 自由 query
-复核台 · REVIEW           ← 4 选 1：确认写回 / 我来改写 / 与已有合并 / 丢弃
-知识 · KNOWLEDGE          ← 按 kind 检索：fact / intent / insight / rule / skill
-项目 · PROJECTS           ← 注意力分布：会话密度 + 未解意图 + 已确认率
-会话 · SESSIONS           ← L0.conv 原始材料，可锚回引用
-记忆包 · MEMORY PACK      ← 编译成 AGENTS.md，回喂给 agent
+共同的材料 · SHARED
+  叙事 · NARRATIVE     ← 主视图：可读文章 · 3 模式内联切换
+                          时间窗（Reflection 风格）/ 按项目 / 按提问
+  知识 · KNOWLEDGE     ← 按 kind 检索：fact / intent / insight / rule / skill
+  项目 · PROJECTS      ← 注意力分布：会话密度 + 未解意图 + 已确认率
+  会话 · SESSIONS      ← L0.conv 原始材料，可锚回引用
+
+人的一侧 · HUMAN
+  练习台 · PRACTICE    ← 复核 + 练习 + 写作合三为一（三 tab）
+    问答卡  active recall：先答再翻对照，再 4 选 1 判定
+    待复核  4 选 1：确认写回 / 我来改写 / 与已有合并 / 丢弃
+    写作    blog 选题 + 大纲 + 素材篮 + 已发布
+
+agent 的一侧 · AGENT
+  技能 · SKILLS        ← 执行痕迹凝练的可执行做法（同问题再犯 → 需迭代）
+                          右栏 memory-pack vN 编译面板 → 写回 agent / 导出 AGENTS.md
 ```
 
 **5 个数据 primitive**：
@@ -88,16 +97,18 @@
 
 | 模块 | 状态 | 位置 |
 |---|---|---|
-| **设计文档 v20260810** | ✅ 定型（9 份） | `docs/` |
-| **UI 设计原型** | ✅ 已出（Claude Design） | `design/v20260810/` |
+| **设计文档 v20260825** | ✅ 定型（IA 三分栏） | `docs/` |
+| **UI 设计原型** | ✅ 已出（Claude Design v20260825） | `design/v20260825/` |
 | **L0.conv importer** | ✅ 跑通（Claude web + Claude Code） | `importers/` |
 | **Agent runner / orchestrator / specs 骨架** | ✅ 跑通 | `agent/` |
 | **facts / intents 抽取（v1）** | 🔬 spec 待实现 | `agent/specs/` |
 | **insights 派生 pass** | 📐 设计完成，待实现 | `docs/data-model.md § 3.2` |
 | **关联层（triggers/related/contradicts）** | 📐 schema 完成，待实现 | `docs/memory-schema.md § 5` |
-| **narrative 3 模板** | 📐 设计完成，待实现 | `docs/data-model.md § 2.3` |
-| **复核台 + AGENTS.md 编译** | 📐 设计完成，待实现 | `docs/agent-tools.md` |
-| **viewer（6 视图 SPA）** | ⚠️ v0 待重构 | `viewer/` |
+| **narrative 3 模式（内联切换）** | 📐 设计完成，待实现 | `docs/data-model.md § 2.3` |
+| **练习台 · 待复核 tab + memory-pack 编译** | 📐 设计完成，待实现 | `docs/agent-tools.md` |
+| **练习台 · 问答卡（active recall）** | 📐 v20260825 新增，待实现 | `docs/core-design.md § 4.1` |
+| **练习台 · 写作 tab（blog 选题+大纲）** | 📐 v20260825 新增，待实现 | `docs/core-design.md § 4.3` |
+| **viewer（6 视图 · 三分栏 SPA）** | ⚠️ v0 待重构 · 对照 `design/v20260825/` 实施 | `viewer/` |
 | **LLM Wiki 对比实验** | ✅ 可复现（v1/v2 均已跑通） | `experiment/` |
 
 ---
@@ -129,10 +140,10 @@ bash experiment/setup.sh
 
 ## 文档
 
-**设计文档**（`docs/`，v20260810 版本）：
+**设计文档**（`docs/`）：
 
-- [`core-design.md`](./docs/core-design.md) —— 产品最高层：为什么做、6 视图、5 primitive、双学习路径
-- [`data-model.md`](./docs/data-model.md) —— 数据层：narrative 3 模板、关联层、scope-as-weight 检索
+- [`core-design.md`](./docs/core-design.md) —— 产品最高层：为什么做、6 视图三分栏 IA、5 primitive、双学习路径（v20260825）
+- [`data-model.md`](./docs/data-model.md) —— 数据层：narrative 3 模式、关联层、scope-as-weight 检索
 - [`memory-schema.md`](./docs/memory-schema.md) —— facts/intents/insights/rules/skills 字段 schema
 - [`agent-tools.md`](./docs/agent-tools.md) —— agent 暴露给 runner 的工具（含 narrative 3-stage pipeline）
 - [`runner-contract.md`](./docs/runner-contract.md) —— agent 执行三层契约
@@ -143,7 +154,8 @@ bash experiment/setup.sh
 **实验文档**：
 
 - [`experiment/README.md`](./experiment/README.md) + [`experiment/RUNBOOK.md`](./experiment/RUNBOOK.md) —— LLM Wiki v1/v2 对比复现
-- `design/v20260810/Notebook.dc.html` —— Claude Design 产出的产品原型
+- `design/v20260825/Notebook.dc.html` —— Claude Design 产出的产品原型（当前实施对照）
+- `design/v20260810/Notebook.dc.html` —— 上一版（保留作为演进参考）
 
 ---
 
@@ -153,7 +165,8 @@ bash experiment/setup.sh
 notebook-anything/
 ├ AGENTS.md               ← 记忆包编译产物（agent 载入）
 ├ docs/                   ← 8 份设计文档
-├ design/v20260810/       ← 产品原型 HTML
+├ design/v20260825/       ← 产品原型 HTML（当前实施对照，三分栏 IA）
+├ design/v20260810/       ← 上一版原型（保留）
 ├ agent/                  ← notebook agent 代码
 ├ importers/              ← L0.conv importer
 ├ viewer/                 ← v0 静态渲染（待重构为 SPA）

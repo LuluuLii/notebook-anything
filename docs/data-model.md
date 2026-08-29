@@ -1,4 +1,4 @@
-# notebook-anything · 数据模型（v20260810）
+# notebook-anything · 数据模型（v20260810 · IA rev v20260825）
 
 > 数据层架构。上下文：[`core-design.md`](./core-design.md) / [`memory-schema.md`](./memory-schema.md) / [`runner-contract.md`](./runner-contract.md) / [`conversation-schema.md`](./conversation-schema.md)。
 
@@ -15,7 +15,7 @@
 └─────────────────────┼────────────────────────────┼──────────────┘
                       │                            │
                       │ 用户在 narrative 上批注    │ 反复出现的做法
-                      │ + 复核台确认               │ agent 主动提议
+                      │ + 练习台 · 待复核确认      │ agent 主动提议
                       │                            │
 ┌─────────────────────┴──── AGENTS.md ────────────┴──────────────┐
 │  RULE + open INTENT + reference SKILL 编译产物                  │
@@ -82,7 +82,7 @@ data/
 | **facts** | agent 抽取 | per-conv extract pass | agent 直接 write；用户对话纠错追加 write |
 | **intents** | agent 识别 | per-conv extract pass | 同上；此外用户对话提出新问题也会产出 |
 | **insights** | agent 派生 | **cross-fact 统计 pass**（定期） | agent 直接 write；用户复核触发调整 |
-| **rules** | 用户 promote 而成 | 复核台确认动作 | agent 只能 propose；用户签字才落 |
+| **rules** | 用户 promote 而成 | 练习台 · 待复核（或问答卡"我说对了"） | agent 只能 propose；用户签字才落 |
 | **skills** | agent 沉淀 | 执行 trace 分析（future） | agent write；用户审查后 promote 到 AGENTS.md |
 
 **目录**：
@@ -133,7 +133,8 @@ data/memory/
   三 · 如果只带走一件事（action-oriented 收尾）
 
 [footer]
-  action bar：去复核 N 条 / 查看记忆包
+  action bar：去练习台处理 N 条 / 看 agent 的技能
+  right-rail：常驻证据面板（v20260825 · 段落 hover / 点选驱动）
 ```
 
 #### 2.3.2 项目模板
@@ -188,7 +189,7 @@ data/memory/
 [写作]  按模板 hero + 三段结构成文，嵌入 evidence 编号
 ```
 
-viewer 上生成时可视化这 3 阶段进度（对齐 design/v20260810）。
+viewer 上生成时可视化这 3 阶段进度（对齐 design/v20260825 · 叙事工具栏"重新生成"）。三模板在叙事视图顶部工具栏 seg control 内联切换（时间窗 / 按项目 / 按提问），不再是独立入口。
 
 #### 2.3.6 缓存
 
@@ -202,9 +203,9 @@ data/cache/narratives/                # git ignored
 
 ---
 
-### 2.4 复核台 · Review（新）
+### 2.4 复核队列 · Review（v20260825 起位于练习台 · 待复核 tab）
 
-Review queue 是 pending 状态的 fact / insight / candidate rule 的集散地。
+Review queue 是 pending 状态的 fact / insight / candidate rule 的集散地。**v20260825 IA 起，它不再是独立视图，而是"练习台"三 tab 中的一个**（另两个是"问答卡"和"写作"，见 § 2.6）。
 
 **每条 4 选 1**：
 
@@ -231,9 +232,9 @@ Queue 的**排序权重**（默认）：
    × 时间新鲜度（近 7 日 1.2）
 ```
 
-### 2.5 记忆包 · AGENTS.md（新）
+### 2.5 记忆包 · AGENTS.md（v20260825 起位于技能视图右栏 memory-pack 面板）
 
-**性质**：agent-facing 编译产物 / markdown / 有版本 / project 根
+**性质**：agent-facing 编译产物 / markdown / 有版本 / project 根 / **UI 上收在技能视图右栏**（因为 agent 是它的消费者，跟 skill 同栏是自然的）
 
 **位置**：`AGENTS.md`（项目根），或 `data/AGENTS.md`；agent 启动时读入。
 
@@ -271,15 +272,16 @@ AGENTS.md ← compile from
 
 **复用回路**：agent 每次执行完记录"用到了哪些 rule / skill"和"是否解决问题"。同一 rule 在 3 次内被相同类型问题反复触发失败 → 标 `precision: needs_refinement`，narrative 会主动 surface："这条规则可能不精确"。
 
-### 2.6 Blog · 人的沉淀（新）
+### 2.6 Blog · 人的沉淀（v20260825：练习台 · 写作 tab 的持久化目标）
 
 **性质**：人手写 markdown / 有 frontmatter / 可分享
 
 **目录**：`data/works/blog/<slug>.md`
 
-**入口**：
+**入口**（v20260825 增补）：
 
-- 用户在 narrative 上做的批注 → 可以"新建 blog 从这里"（预填 narrative + 批注）
+- **练习台 · 写作 tab · 选题**：由已确认的知识聚成候选选题（"素材已齐" / "缺一个反例" / "不建议现在写" 三种就绪度），点选后打开大纲脚手架 + 素材篮
+- 用户在 narrative 上做的批注 → "新建 blog 从这里"（预填 narrative + 批注）
 - Obsidian / VS Code 打开 `data/` 自由写
 
 **约束**：
@@ -287,6 +289,38 @@ AGENTS.md ← compile from
 - agent **不能主动写** blog（这是人的空间）
 - agent 可以 read 引用（响应"我以前写过什么关于 X"）
 - blog 里引用 fact/rule 通过 `references: [<mem_id>]` frontmatter
+- **默认不进 memory-pack**（blog 是给未来的自己看，不是给 agent 读；用户主动勾选"作为一层记忆被 agent 读到"才带上）
+
+### 2.7 问答卡 · Active Recall（v20260825 新增）
+
+**性质**：由 memory 派生 / 非持久 / spaced-repetition 循环
+
+**卡片来源**（5 类，混排）：
+
+| 来源类别 | 挑选逻辑 | 例 |
+|---|---|---|
+| 你问过但没答完 | intent 已 resolved 但对应 fact 只有单源 | "沙箱里读不到凭据时，正确的处置是？" |
+| 尚未确认的模糊地带 | fact 冲突 / disputed | "图像服务超时是模型排队还是同步落盘？" |
+| 新学到的东西 | 近 7 日新 confirmed 的 rule / fact，首次复习 | "为什么'同一个问题再犯'应归因于技能不准？" |
+| agent 请你确认的假设 | 悬置 intent + 阻塞 agent 下一步 | "会话归档由空闲时长还是显式收尾触发？" |
+| 你上次答错过的 | 上次判定 = `unsure`，间隔 7 天重来 | "排查这类失败第一个该验证的假设？" |
+
+**流程（先答再翻）**：
+
+```
+[展示卡片 + 提问 + hint]
+  → 用户在 textarea 写下当前理解（不看答案）
+[点"我答完了，看对照"]
+  → 展示 agent 当时的记录 + evidence
+[3 选 1 判定]
+  ├ 我说对了 → confirm 为知识（21 天后再问）
+  ├ 我的说法更准 → rewrite（用你的版本替换 agent 记录，署名保留）
+  └ 我也不确定 → 生成一条给 agent 的"下次先问"澄清 clarification
+```
+
+**回流**：`unsure` 的卡片 → 生成 clarification intent 进待复核 queue。这是"问答卡不清楚 → 回到复核"的闭环，让 active recall 和 review 天然连起来。
+
+**存储**：卡片是派生视图，不持久化卡本身；持久化的是"判定结果"，写在源 memory 的 frontmatter：`recall_history: [{date, judgment}]`。
 
 ---
 
@@ -376,7 +410,7 @@ class MemoryIndex:
 
 ---
 
-## 5. Event Hooks（v20260810 修订）
+## 5. Event Hooks（v20260810 · IA rev v20260825）
 
 ```
 on_new_conv         → extract_facts_and_intents 写 memory
@@ -384,6 +418,10 @@ on_new_lib_item     → 同上（走 lib 抽取 spec，v1.5）
 on_user_correction  → 直接 memory_write + 报告 diff（不走 propose/apply）
 on_review_action    → 4 选 1 落地：confirm/rewrite/merge/drop
                        confirm → 若 rule 候选则 promote + 触发 AGENTS.md 重编译
+on_recall_judgment  → 问答卡 3 选 1（v20260825）
+                       right → mark confirmed + 排下次 21 天
+                       mine  → rewrite（同 review_act.rewrite 路径）
+                       unsure → 生成 clarification intent 进待复核 queue
 on_narrative_query  → narrative_generate + cache
 on_annotate         → 附加 annotation 到 memory；触发 review queue 权重更新
 on_promote_to_rule  → 写 rules/<id>.md + 触发 AGENTS.md 重编译
@@ -391,6 +429,7 @@ on_rule_precision_fail  → 同 tag 问题再犯，标 rule.precision=needs_refi
 on_agent_execution  → （future）trace 归档，候选 skill 抽取
 on_schedule_daily   → memory_lint + insight derivation pass + association pass
                        + 生成"今日复核建议"trigger 到首页
+                       + 挑今日问答卡候选（recall_history 到期 / 新 confirmed 首次复习）
 ```
 
 ---
@@ -406,9 +445,11 @@ Memory / narrative / review / AGENTS.md 都通过一组 agent 工具暴露，详
 | `notebook_memory_write` | 直接写（agent 抽取 / 用户对话纠错 / consolidation） |
 | `notebook_memory_lint` | 健康检查 |
 | `notebook_narrative_generate` | 按 template + query 生成 narrative HTML |
-| `notebook_review_queue` | 拉待复核队列 |
+| `notebook_review_queue` | 拉待复核队列（练习台 · 待复核 tab） |
 | `notebook_review_act` | 执行 4 选 1 动作 |
-| `notebook_compile_agents_md` | 重编译 AGENTS.md |
+| `notebook_recall_pick` | 挑今日问答卡候选（练习台 · 问答卡 tab） |
+| `notebook_recall_judge` | 3 选 1 判定（right/mine/unsure） |
+| `notebook_compile_agents_md` | 重编译 AGENTS.md（技能视图右栏 memory-pack 面板） |
 | `notebook_conv_get` | 拿原文 conv（read-only） |
 | `notebook_annotation_write` | 用户在 narrative 上批注 |
 
@@ -447,11 +488,13 @@ notebook-anything/
 | **insights 派生 pass** | 规则 + LLM judge | embedding 聚类 | 时序建模 |
 | **关联层** | triggers + related + contradicts | knowledge graph 可视化 | 图数据库 |
 | **narrative 3 模板** | 7d / project / query | 自定义模板 | 用户可 fork 模板 |
-| **复核台** | 4 选 1 + 队列排序 | 批量操作 | 智能排序 |
-| **AGENTS.md 编译** | rules + open intents | + skills 引用 | + 复用回路精确度反馈 |
+| **练习台 · 待复核** | 4 选 1 + 队列排序 | 批量操作 | 智能排序 |
+| **练习台 · 问答卡** | active recall 5 类混排 · 3 选 1 判定 | spaced repetition 曲线 | 自适应难度 |
+| **练习台 · 写作** | 选题 + 大纲脚手架 + 素材篮 | Obsidian 插件深链 | VS Code 插件 |
+| **技能 · memory-pack 面板** | rules + open intents 编译 | + skills 引用 | + 复用回路精确度反馈 |
 | **skill 抽取** | ❌（v1 不抽） | 从执行 trace 凝练 | 主动提议 |
 | **blog** | 目录 + frontmatter | Obsidian 插件 | VS Code 插件 + 一键发布 |
-| **viewer** | 6 视图 SPA（对齐 design/v20260810）| polish | 主题化 |
+| **viewer** | 6 视图 · 三分栏 SPA（对齐 design/v20260825）| polish | 主题化 |
 
 ---
 

@@ -1,4 +1,4 @@
-# notebook-anything · Memory Schema（v20260810）
+# notebook-anything · Memory Schema（v20260810 · IA rev v20260825）
 
 > 字段级 schema —— **与抽取策略解耦**。上下文：[`core-design.md`](./core-design.md) / [`data-model.md`](./data-model.md)。
 
@@ -408,7 +408,7 @@ kind: comment                     # comment | correction | rewrite_proposal
              archived
 ```
 
-**promotion to rule** 是显式动作（复核台"确认并写回"），会：
+**promotion to rule** 是显式动作（练习台 · 待复核 tab "确认并写回"；或问答卡 tab "我说对了"），会：
 
 1. 创建 `data/memory/rules/mem_rule_...md`，`promoted_from` 指向源
 2. 源 fact/insight 打 `promoted_to_rule: <rule_id>` 字段
@@ -464,7 +464,7 @@ T3 (2026-08-06): 用户看 narrative，第 2 段是这条 insight
   → 存 ann_..., annotates = mem_insight_e5f6
   → review queue 权重提升
 
-T4 (2026-08-06 复核台): 用户选"我来改写"
+T4 (2026-08-06 练习台 · 待复核): 用户选"我来改写"
   → 改写成规则语气："只读诊断类命令在宿主执行，凭据不进沙箱"
   → 创建 mem_rule_r001, promoted_from = mem_insight_e5f6, edit_kind = rewritten
   → mem_insight_e5f6 status = active（不是 discarded，保留）

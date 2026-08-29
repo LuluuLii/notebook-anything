@@ -1,4 +1,4 @@
-# notebook-anything · Agent 工具表面（v20260810）
+# notebook-anything · Agent 工具表面（v20260810 · IA rev v20260825）
 
 > notebook 暴露给底层 agent runner（v1: Claude Code）的工具清单。
 > 上下文：[`core-design.md`](./core-design.md) / [`data-model.md`](./data-model.md) / [`memory-schema.md`](./memory-schema.md) / [`runner-contract.md`](./runner-contract.md)
@@ -8,7 +8,7 @@
 ## 1. 设计原则
 
 1. **agent 直接写 memory + 强制 audit + 无 undo API**：agent 直接 write facts/intents/insights/skills，每次写入必须 LOG.md 留痕。"撤回"通过追加对话让 agent 重新 write 实现。哲学统一：所有 memory 变更走同一路径。
-2. **rules 只能人 promote**：agent **不能直接写 rules/**，只能在复核队列里 propose；用户在复核台 4 选 1 触发 promote。
+2. **rules 只能人 promote**：agent **不能直接写 rules/**，只能在复核队列里 propose；用户在练习台 · 待复核 tab 里 4 选 1 触发 promote。
 3. **blog 只能人写**：agent read-only；不能 write `data/works/blog/`。
 4. **L0 只读**：agent 不能改 conversations / library / raw。
 5. **narrative 不暴露写 API**：ephemeral，只能 generate；用户想保留就摘取进 blog。
@@ -115,7 +115,7 @@ output:
 
 #### `notebook_promote_to_rule`
 
-把 pending fact / insight 升级成 rule 并触发 AGENTS.md 重编译。**仅在复核台"确认"或"改写"动作后调用**。
+把 pending fact / insight 升级成 rule 并触发 AGENTS.md 重编译。**仅在练习台 · 待复核 tab 的"确认"或"改写"动作后调用**（问答卡 tab 的"我说对了—确认为知识"也走这条路径）。
 
 ```yaml
 input:
@@ -157,7 +157,7 @@ output:
 
 #### `notebook_narrative_generate`
 
-按 template + query 动态生成 narrative HTML。**生成过程有 3 阶段可视化**（对齐 design/v20260810）。
+按 template + query 动态生成 narrative HTML。**生成过程有 3 阶段可视化**（对齐 design/v20260825 · 叙事视图工具栏"重新生成"按钮）。
 
 ```yaml
 input:
@@ -192,7 +192,8 @@ output:
 - ≤2MB
 - 顶部 meta strip
 - 每条 claim 可 hover 出 evidence + conv 跳链，evidence 按 `fact / insight / intent` 分色 chip
-- 底部免责 footer + action bar（去复核 / 查看记忆包）
+- 底部免责 footer + action bar（去练习台处理 N 条 / 看 agent 的技能）
+- **右栏常驻证据面板**（v20260825 新增）：段落点选后右栏出对应 evidence 卡；不点也常驻显示当前段落来源
 
 **候选池选材原则**（scope-as-weight，详见 [`data-model.md § 3`](./data-model.md)）：
 
@@ -207,7 +208,7 @@ output:
 
 ---
 
-### 2.3 复核 · Review 层
+### 2.3 复核 · Review 层（练习台 · 待复核 tab 的后端）
 
 #### `notebook_review_queue`
 
@@ -266,7 +267,7 @@ output:
 
 ---
 
-### 2.4 记忆包 · AGENTS.md 层
+### 2.4 记忆包 · AGENTS.md 层（技能视图右栏 memory-pack 面板的后端）
 
 #### `notebook_compile_agents_md`
 
