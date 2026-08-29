@@ -40,6 +40,11 @@ node_modules/
 package-lock.json
 yarn.lock
 
+# React SPA build output (regenerate via `npm run build`)
+viewer/web/dist/
+# TS incremental build info
+*.tsbuildinfo
+
 # ===== design/ 部分 =====
 # 用户上传的参考截图（可能含个人素材，保守 ignore）
 design/*/uploads

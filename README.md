@@ -108,7 +108,7 @@ agent 的一侧 · AGENT
 | **练习台 · 待复核 tab + memory-pack 编译** | 📐 设计完成，待实现 | `docs/agent-tools.md` |
 | **练习台 · 问答卡（active recall）** | 📐 v20260825 新增，待实现 | `docs/core-design.md § 4.1` |
 | **练习台 · 写作 tab（blog 选题+大纲）** | 📐 v20260825 新增，待实现 | `docs/core-design.md § 4.3` |
-| **viewer（6 视图 · 三分栏 SPA）** | ⚠️ v0 待重构 · 对照 `design/v20260825/` 实施 | `viewer/` |
+| **viewer（6 视图 · 三分栏 SPA）** | 🚧 React + TS 骨架跑通（六视图渲染 · fixture 驱动） | `viewer/web/` + `viewer/server.py` |
 | **LLM Wiki 对比实验** | ✅ 可复现（v1/v2 均已跑通） | `experiment/` |
 
 ---
@@ -127,6 +127,45 @@ python3 -m importers.claude_code
 
 # 结果在 data/conversations/anthropic/<surface>/<yyyy-mm>/<id>.json
 ```
+
+## 跑 viewer
+
+viewer 是 **React + TypeScript SPA**（`viewer/web/`）+ **Python stdlib HTTP API**
+（`viewer/server.py`）。抽取管道未就位时，UI 数据走
+`viewer/fixtures/design_v20260825.json`（从 Claude Design 稿剥的种子数据）；
+"会话"视图无论如何都会读 `data/conversations/` 的真实导入。
+
+**首次准备**（`viewer/web/` 目录）：
+
+```bash
+cd viewer/web
+npm install
+```
+
+**开发模式**（前后端分离，改代码热更）：
+
+```bash
+# 一个终端：后端 API（不托管 SPA）
+python3 -m viewer.server --port 8765 --web-dev
+
+# 另一个终端：Vite dev server（proxy /api → 8765）
+cd viewer/web && npm run dev
+# 打开 http://localhost:5173
+```
+
+**生产模式**（一个进程）：
+
+```bash
+cd viewer/web && npm run build
+cd ../..
+python3 -m viewer.server --port 8765
+# 打开 http://localhost:8765
+```
+
+**端点**（`viewer/server.py` 里定义）：`/api/manifest` · `/api/narrative` ·
+`/api/narrative/evidence?key=...` · `/api/intents/open` · `/api/practice/{queue,cards,topics,basket}` ·
+`/api/knowledge?kind=...` · `/api/projects` · `/api/sessions` · `/api/skills`。
+真实抽取上线后逐个 endpoint 从 fixture 切到 `data/memory/`。
 
 **跑对比实验**（可选，不依赖 notebook-anything 本体）：
 
